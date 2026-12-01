@@ -67,6 +67,10 @@ label{font-size:13.5px; font-weight:700; color:var(--mut); display:block; margin
   background:linear-gradient(180deg,#e2574a,#cf3a2d); color:transparent; cursor:pointer;
   user-select:none; -webkit-user-select:none; box-shadow:inset 0 0 0 1px rgba(120,20,10,.25);}
 .mask.open{background:var(--red-soft); color:var(--red-d); font-weight:700; box-shadow:inset 0 0 0 1px #f0b7ae;}
+.fcard{touch-action:pan-y;}
+.swstamp{position:absolute; top:12px; padding:6px 14px; border-radius:8px; color:#fff; font-weight:800; font-size:17px; opacity:0; pointer-events:none; z-index:3;}
+.swstamp.ok{right:12px; background:#2e9e5b; transform:rotate(8deg);}
+.swstamp.bad{left:12px; background:#cf3a2d; transform:rotate(-8deg);}
 .fcard{min-height:230px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
   background:var(--card); border:1.5px solid var(--line); border-radius:16px; padding:24px 18px; cursor:pointer; box-shadow:0 2px 8px rgba(90,60,20,.08);}
 .fcard .side{font-size:12px; font-weight:700; letter-spacing:.15em; color:var(--mut); margin-bottom:10px;}
@@ -98,7 +102,7 @@ footer button{background:none; border:1px solid var(--line); border-radius:9px; 
 
 <script>
 "use strict";
-const APP_VER = "1.2.2";
+const APP_VER = "1.3.0";
 const LSKEY = "aka-sheet-anki-v1";
 document.getElementById("verLabel").textContent = "ver " + APP_VER;
 
@@ -920,6 +924,12 @@ function renderStudy(){
       <h2>おつかれさまでした</h2>
       <p>${session.list.length}枚のカードを学習しました。</p>
       <p class="small">覚えた ${session.counts.ok}枚 ／ あと少し ${session.counts.mid}枚 ／ まだ ${session.counts.bad}枚</p>
+      ${(session.results && session.results.some(r => r.g === "bad")) ? `
+      <div style="text-align:left; margin:10px 0;">
+        <h3 style="margin:6px 0;">「まだ」のカード（結果一覧）</h3>
+        ${session.results.filter(r => r.g === "bad").map(r => `<p class="small" style="margin:3px 0;">・${esc(r.item.card.q)} → <b>${esc(r.item.card.a)}</b></p>`).join("")}
+      </div>
+      <button class="btn" onclick="retryBad()">「まだ」のカードだけもう一周</button>` : ""}
       <button class="btn" onclick="endStudy()">ホームへ戻る</button>
     </div>`;
     return;
@@ -936,6 +946,7 @@ function renderStudy(){
     <button class="btn ${session.input ? "ghost" : ""}" style="padding:8px;" onclick="toggleStudyInput(false)">👀 めくる</button>
     <button class="btn ${session.input ? "" : "ghost"}" style="padding:8px;" onclick="toggleStudyInput(true)">⌨️ 入力</button>
   </div>
+  ${(session.undo && session.undo.length) ? `<div class="btnrow" style="margin:2px 0 6px;"><button class="btn ghost" style="padding:8px;" onclick="undoGrade()">↩ 前のカードに戻る</button></div>` : ""}
   <div class="fcard" ${session.input ? "" : 'onclick="flipCard()"'}>
     <div class="side">${session.flipped ? "裏 ― 答え" : "表 ― 問題"}</div>
     <div class="txt">${esc(session.flipped ? c.a : c.q)}</div>
@@ -966,7 +977,8 @@ function renderStudy(){
     <button class="g-bad" onclick="doGrade('bad')">まだ<small>次は${nx.bad}</small></button>
     <button class="g-mid" onclick="doGrade('mid')">あと少し<small>次は${nx.mid}</small></button>
     <button class="g-ok" onclick="doGrade('ok')">覚えた<small>次は${nx.ok}</small></button>
-  </div>` : `
+  </div>
+  <p class="small" style="text-align:center; margin:6px 0;">カードを右へスワイプ＝覚えた／左へスワイプ＝まだ でも記録できます</p>` : `
   <div class="btnrow">
     <button class="btn ghost" onclick="speakQuestion()">🔊 問題を読み上げ</button>
     <button class="btn ghost stopSpeakBtn hidden" onclick="stopSpeak()">⏹ 停止</button>
@@ -1002,6 +1014,10 @@ function doGrade(g){
   if(!session) return;
   const item = session.list[session.idx];
   stopSpeak();
+  if(!session.undo) session.undo = [];
+  if(!session.results) session.results = [];
+  session.undo.push({ cardId: item.card.id, g: g, prev: S.progress[item.card.id] ? JSON.parse(JSON.stringify(S.progress[item.card.id])) : null });
+  session.results.push({ item: item, g: g });
   grade(item.card.id, g);
   session.counts[g]++;
   session.idx++;
@@ -1010,6 +1026,28 @@ function doGrade(g){
   session.judgeOk = false;
   renderStudy();
   window.scrollTo(0, 0);
+}
+function undoGrade(){
+  if(!session || !session.undo || !session.undo.length) return;
+  const u = session.undo.pop();
+  if(u.prev) S.progress[u.cardId] = u.prev; else delete S.progress[u.cardId];
+  save();
+  session.counts[u.g]--;
+  if(session.results && session.results.length) session.results.pop();
+  session.idx--;
+  session.flipped = true;
+  session.judged = false;
+  session.judgeOk = false;
+  stopSpeak();
+  renderStudy();
+  window.scrollTo(0, 0);
+}
+function retryBad(){
+  if(!session || !session.results) return;
+  const list = session.results.filter(r => r.g === "bad").map(r => r.item);
+  if(!list.length) return;
+  const title = session.title;
+  beginStudy(list, title + "（まだのカード）");
 }
 function endStudy(){
   session = null;
@@ -1027,6 +1065,56 @@ if("serviceWorker" in navigator){
   window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); });
 }
 render();
+</script>
+<script>
+/* ===== スワイプ採点（v1.3.0） ===== */
+(function(){
+  "use strict";
+  var TH = 80;
+  var drag = null;
+  function fcard(){ return document.querySelector(".fcard"); }
+  function ensureStamps(card){
+    if(card.querySelector(".swstamp")) return;
+    card.style.position = "relative";
+    var ok = document.createElement("div"); ok.className = "swstamp ok"; ok.textContent = "覚えた";
+    var bad = document.createElement("div"); bad.className = "swstamp bad"; bad.textContent = "まだ";
+    card.appendChild(ok); card.appendChild(bad);
+  }
+  document.addEventListener("pointerdown", function(e){
+    if(typeof session === "undefined" || !session || session.input || !session.flipped) return;
+    var card = fcard();
+    if(!card || !card.contains(e.target)) return;
+    ensureStamps(card);
+    drag = { x0: e.clientX, dx: 0, card: card };
+  }, true);
+  window.addEventListener("pointermove", function(e){
+    if(!drag) return;
+    drag.dx = e.clientX - drag.x0;
+    var dx = drag.dx;
+    drag.card.style.transform = "translateX(" + dx + "px) rotate(" + (dx / 24) + "deg)";
+    var o = Math.min(1, Math.abs(dx) / TH);
+    var ok = drag.card.querySelector(".swstamp.ok");
+    var bad = drag.card.querySelector(".swstamp.bad");
+    if(ok) ok.style.opacity = dx > 0 ? String(o) : "0";
+    if(bad) bad.style.opacity = dx < 0 ? String(o) : "0";
+  });
+  function endDrag(commit){
+    if(!drag) return;
+    var dx = drag.dx, card = drag.card;
+    drag = null;
+    if(commit && dx > TH){ doGrade("ok"); return; }
+    if(commit && dx < -TH){ doGrade("bad"); return; }
+    card.style.transition = "transform .18s ease";
+    card.style.transform = "";
+    var ok = card.querySelector(".swstamp.ok"), bad = card.querySelector(".swstamp.bad");
+    if(ok) ok.style.opacity = "0";
+    if(bad) bad.style.opacity = "0";
+    setTimeout(function(){ card.style.transition = ""; }, 200);
+  }
+  window.addEventListener("pointerup", function(){ endDrag(true); });
+  window.addEventListener("pointercancel", function(){ endDrag(false); });
+})();
+
 </script>
 </body>
 </html>
